@@ -174,17 +174,18 @@ jobs:
           VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")
           echo "$VERIFY_OUT"
 
-          CERT_HEX=$(echo "$VERIFY_OUT" | grep -i "SHA-256 digest:" | head -n 1 | awk -F': ' '{print toupper($2)}' | tr -d '[:space:]')
-          EXPECTED_CLEAN=$(echo "$EXPECTED_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          CERT_HEX=$(grep -i -m 1 "SHA-256 digest:" <<< "$VERIFY_OUT" | awk -F': ' '{print toupper($2)}' | tr -d '[:space:]')
+          EXPECTED_CLEAN=$(tr -d ':' <<< "$EXPECTED_SHA256" | tr '[:lower:]' '[:upper:]')
           if [ "$CERT_HEX" != "$EXPECTED_CLEAN" ]; then
             echo "::error::Signing certificate SHA-256 mismatch! Got $CERT_HEX, expected $EXPECTED_CLEAN"
             exit 1
           fi
 
-          ZIP_LIST=$(unzip -l "$APK_SRC")
-          echo "$ZIP_LIST" | grep -q "lib/arm64-v8a/libqr_native_engine.so"
-          echo "$ZIP_LIST" | grep -q "lib/armeabi-v7a/libqr_native_engine.so"
-          ASSET_COUNT=$(echo "$ZIP_LIST" | grep -c "assets/visualcodes/.*\.webp$" || true)
+          ZIP_LIST_FILE="${{ runner.temp }}/apk-contents.txt"
+          unzip -l "$APK_SRC" > "$ZIP_LIST_FILE"
+          grep -q "lib/arm64-v8a/libqr_native_engine.so" "$ZIP_LIST_FILE"
+          grep -q "lib/armeabi-v7a/libqr_native_engine.so" "$ZIP_LIST_FILE"
+          ASSET_COUNT=$(grep -c "assets/visualcodes/.*\.webp$" "$ZIP_LIST_FILE" || true)
           echo "Verified bundled WebP assets in APK: $ASSET_COUNT"
           if [ "$ASSET_COUNT" -lt 666 ]; then
             echo "::error::Expected 666 WebP assets in APK, found $ASSET_COUNT"
