@@ -32,6 +32,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "sync:app": "node scripts/sync-shared.mjs",
+    "sync:check": "node scripts/sync-shared.mjs --check",
     "check": "npm run lint && npm run typecheck && npm run build"
   },
   "dependencies": {

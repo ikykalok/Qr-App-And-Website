@@ -1,7 +1,6 @@
 "use client";
 
 export function Backdrop() {
-  // Curved perspective grid lines matching the source site's subtle room/tunnel grid
   const cols = 18;
   const rows = 12;
 
@@ -12,11 +11,11 @@ export function Backdrop() {
           position: "absolute",
           inset: 0,
           background: [
-            "radial-gradient(52% 48% at 14% 58%, rgba(246, 206, 224, 0.58) 0%, rgba(246, 206, 224, 0) 70%)",
-            "radial-gradient(45% 45% at 88% 36%, rgba(190, 238, 240, 0.52) 0%, rgba(190, 238, 240, 0) 70%)",
-            "radial-gradient(48% 46% at 22% 92%, rgba(196, 236, 238, 0.45) 0%, rgba(196, 236, 238, 0) 72%)",
-            "radial-gradient(42% 42% at 78% 84%, rgba(226, 204, 242, 0.52) 0%, rgba(226, 204, 242, 0) 70%)",
-            "var(--lilac)",
+            "radial-gradient(54% 48% at 14% 20%, rgba(236, 234, 247, 0.72) 0%, rgba(236, 234, 247, 0) 72%)",
+            "radial-gradient(48% 46% at 86% 22%, rgba(232, 238, 250, 0.62) 0%, rgba(232, 238, 250, 0) 72%)",
+            "radial-gradient(52% 46% at 22% 86%, rgba(244, 240, 234, 0.56) 0%, rgba(244, 240, 234, 0) 74%)",
+            "radial-gradient(46% 44% at 82% 84%, rgba(236, 234, 247, 0.48) 0%, rgba(236, 234, 247, 0) 72%)",
+            "var(--canvas)",
           ].join(", "),
         }}
       />
@@ -31,11 +30,11 @@ export function Backdrop() {
           display: "block",
         }}
       >
-        <g fill="none" stroke="rgba(17, 17, 17, 0.065)" strokeWidth="1">
+        <g fill="none" stroke="rgba(17, 18, 22, 0.036)" strokeWidth="1">
           {Array.from({ length: cols + 1 }, (_, i) => {
             const t = i / cols;
             const xEdge = t * 1440;
-            const curve = (0.5 - t) * 190;
+            const curve = (0.5 - t) * 180;
             const cx = xEdge + curve;
             return (
               <path
@@ -47,7 +46,7 @@ export function Backdrop() {
           {Array.from({ length: rows + 1 }, (_, i) => {
             const t = i / rows;
             const yEdge = t * 900;
-            const curve = (0.5 - t) * 130;
+            const curve = (0.5 - t) * 120;
             const cy = yEdge + curve;
             return (
               <path

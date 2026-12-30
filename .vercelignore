@@ -1,0 +1,10 @@
+qr-app/
+Qr-App-Keystore-Backup/
+.github/
+*.jks
+*.keystore
+*.p12
+*keystore-credentials*
+docs/
+scripts/
+RELEASE_NOTES.md

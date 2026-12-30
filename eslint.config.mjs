@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "qr-app/**",
+    "Qr-App-Keystore-Backup/**",
+    "docs/**",
+    "public/**",
   ]),
 ]);
 

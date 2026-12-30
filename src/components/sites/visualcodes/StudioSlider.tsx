@@ -12,6 +12,7 @@ interface StudioSliderProps {
   defaultValue: number;
   formatValue: (v: number) => string;
   onChange: (v: number) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }
 
 export function StudioSlider({
@@ -23,6 +24,7 @@ export function StudioSlider({
   defaultValue,
   formatValue,
   onChange,
+  onDragStateChange,
 }: StudioSliderProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
@@ -40,7 +42,7 @@ export function StudioSlider({
   };
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+    <div className="studio-slider-row">
       <div
         ref={trackRef}
         role="slider"
@@ -52,6 +54,7 @@ export function StudioSlider({
         onDoubleClick={() => onChange(defaultValue)}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
+          onDragStateChange?.(true);
           updateFromPointer(e.clientX);
         }}
         onPointerMove={(e) => {
@@ -59,6 +62,8 @@ export function StudioSlider({
             updateFromPointer(e.clientX);
           }
         }}
+        onPointerUp={() => onDragStateChange?.(false)}
+        onPointerCancel={() => onDragStateChange?.(false)}
         onKeyDown={(e) => {
           if (e.key === "ArrowRight" || e.key === "ArrowUp") {
             e.preventDefault();
@@ -72,56 +77,15 @@ export function StudioSlider({
           }
         }}
         title="Drag to adjust, double-click to reset"
-        style={{
-          position: "relative",
-          flex: 1,
-          height: "36px",
-          borderRadius: "var(--r-sm)",
-          background: "#eae6f2",
-          overflow: "hidden",
-          cursor: "ew-resize",
-          userSelect: "none",
-          touchAction: "none",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "0 12px",
-        }}
+        className="studio-slider-track"
       >
         <div
           aria-hidden="true"
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: `${pct}%`,
-            background: "#d6d0e3",
-            pointerEvents: "none",
-          }}
+          className="studio-slider-fill"
+          style={{ width: `${pct}%` }}
         />
-        <span
-          style={{
-            position: "relative",
-            zIndex: 1,
-            fontSize: "13px",
-            fontWeight: 500,
-            color: "var(--ink)",
-          }}
-        >
-          {label}
-        </span>
-        <span
-          style={{
-            position: "relative",
-            zIndex: 1,
-            fontSize: "12px",
-            fontWeight: 500,
-            letterSpacing: "0.01em",
-            color: "var(--ink)",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {formatValue(value)}
-        </span>
+        <span className="studio-slider-label">{label}</span>
+        <span className="studio-slider-value">{formatValue(value)}</span>
       </div>
 
       {isChanged && (
@@ -130,19 +94,9 @@ export function StudioSlider({
           onClick={() => onChange(defaultValue)}
           aria-label={`Reset ${label}`}
           title={`Reset ${label}`}
-          style={{
-            width: "28px",
-            height: "36px",
-            borderRadius: "var(--r-sm)",
-            background: "#eae6f2",
-            color: "var(--muted)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
+          className="studio-slider-reset"
         >
-          <RotateCcw size={12} />
+          <RotateCcw size={13} strokeWidth={1.75} />
         </button>
       )}
     </div>

@@ -3,22 +3,41 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Grid3x3,
+  HelpCircle,
+  Search,
+  Shuffle,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { ARTWORKS, TOTAL_ARTWORKS, type ArtworkItem } from "@/data/visualcodes/artworks";
 import { Backdrop } from "./Backdrop";
 
 type GalleryMode = "spiral" | "orbit" | "helix" | "tunnel" | "wave";
 
-const MODES: { id: GalleryMode; label: string }[] = [
-  { id: "spiral", label: "Spiral" },
-  { id: "orbit", label: "Orbit" },
-  { id: "helix", label: "Helix" },
-  { id: "tunnel", label: "Tunnel" },
-  { id: "wave", label: "Wave" },
+const MODES: { id: GalleryMode; label: string; keycap: string }[] = [
+  { id: "spiral", label: "Spiral", keycap: "1" },
+  { id: "orbit", label: "Orbit", keycap: "2" },
+  { id: "helix", label: "Helix", keycap: "3" },
+  { id: "tunnel", label: "Tunnel", keycap: "4" },
+  { id: "wave", label: "Wave", keycap: "5" },
+];
+
+const SHORTCUTS: { keys: string; action: string }[] = [
+  { keys: "1 – 5", action: "Switch 3D formation" },
+  { keys: "Scroll / ↑ ↓", action: "Travel through gallery" },
+  { keys: "← →", action: "Rotate formation" },
+  { keys: "+ / −", action: "Zoom camera" },
+  { keys: "Enter / Space", action: "Open centered card" },
+  { keys: "Esc", action: "Close open overlay" },
 ];
 
 const ITEM_SIZE = 100;
-const AUTO_ROTATE_DEG = 4.6;
-const DEPTH_FOG = 0.55;
+const AUTO_ROTATE_DEG = 5.6;
+const DEPTH_FOG = 0.56;
 const PARALLAX_STRENGTH = 1;
 const FLOAT_PCT = 100;
 const SPIRAL_RADIUS_FACTOR = 0.74;
@@ -32,12 +51,12 @@ const GENERIC_ZOOM_MIN = -0.55;
 const GENERIC_ZOOM_MAX = 0.45;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const FRONT_RES_MULT = 2;
-const HOVER_SLOWDOWN = 0.35;
+const HOVER_SLOWDOWN = 0.32;
 const HOVER_SCALE = 1.06;
-const CORNER_RADIUS = 8;
-const PARALLAX_ORIGIN = { x: 90, y: 60 };
-const PARALLAX_CAMERA = 18;
-const PARALLAX_TITLE = 6;
+const CORNER_RADIUS = 10;
+const PARALLAX_ORIGIN = { x: 84, y: 54 };
+const PARALLAX_CAMERA = 16;
+const PARALLAX_TITLE = 5;
 const DEPTH_JITTER = 0.4;
 
 function clamp(val: number, min: number, max: number): number {
@@ -87,7 +106,8 @@ function buildInterleavedSequence(): number[] {
     if (oi < originals.length) {
       seq.push(originals[oi++]);
     }
-    const batch = ai + 3 <= additions.length ? (seq.length % 7 === 0 ? 4 : 3) : additions.length - ai;
+    const batch =
+      ai + 3 <= additions.length ? (seq.length % 7 === 0 ? 4 : 3) : additions.length - ai;
     for (let k = 0; k < batch && ai < additions.length; k++) {
       seq.push(additions[ai++]);
     }
@@ -179,6 +199,8 @@ interface AnimState {
   hoveredCard: HTMLDivElement | null;
   touchY: number | null;
   touchX: number | null;
+  touchVelY: number;
+  touchLastTime: number;
 }
 
 interface ModePoint {
@@ -200,7 +222,6 @@ function computeSingleModePos(
   const { totalCards, numRings, perRing, unit, perspective, ringRadius, cfg } = layout;
 
   if (modeIdx === 0) {
-    // SPIRAL: 222 cards wrapping across the expanded vertical helix cylinder
     const sAngle = card.spiralAngle + st.rotation;
     const sRad = (layout.spiralRadius + card.depth) * unit;
     const rawY = card.spiralBaseY + st.scroll;
@@ -213,12 +234,16 @@ function computeSingleModePos(
     const yAbs = Math.abs(y);
     const fadeStart = layout.viewportH * 0.54;
     const fadeEnd = layout.viewportH * 0.78;
-    const extraOpacity = yAbs >= fadeEnd ? 0 : yAbs <= fadeStart ? 1 : 1 - (yAbs - fadeStart) / (fadeEnd - fadeStart);
+    const extraOpacity =
+      yAbs >= fadeEnd
+        ? 0
+        : yAbs <= fadeStart
+          ? 1
+          : 1 - (yAbs - fadeStart) / (fadeEnd - fadeStart);
     return { x, y, z, depth, reach: sRad, scale: SPIRAL_SCALE, extraOpacity };
   }
 
   if (modeIdx === 1) {
-    // ORBIT: Full 222-point Fibonacci sphere
     const gAngle = card.globeAngle + st.rotation;
     const gRad = (layout.orbitRadius + card.depth) * unit;
     const x = Math.sin(gAngle) * card.globeRadius * gRad;
@@ -229,7 +254,6 @@ function computeSingleModePos(
   }
 
   if (modeIdx === 2) {
-    // HELIX: 222-card double-strand helix (111 cards per strand)
     const strand = card.index % 2;
     const step = Math.floor(card.index / 2);
     const totalSteps = Math.ceil(totalCards / 2);
@@ -246,12 +270,16 @@ function computeSingleModePos(
     const yAbs = Math.abs(y);
     const fadeStart = layout.viewportH * 0.54;
     const fadeEnd = layout.viewportH * 0.78;
-    const extraOpacity = yAbs >= fadeEnd ? 0 : yAbs <= fadeStart ? 1 : 1 - (yAbs - fadeStart) / (fadeEnd - fadeStart);
+    const extraOpacity =
+      yAbs >= fadeEnd
+        ? 0
+        : yAbs <= fadeStart
+          ? 1
+          : 1 - (yAbs - fadeStart) / (fadeEnd - fadeStart);
     return { x, y, z, depth, reach: hRad, scale: 1.08, extraOpacity };
   }
 
   if (modeIdx === 3) {
-    // TUNNEL: 222-card deep concentric vortex portal (~19 rings)
     const zProgress = wrapMod(card.row / numRings + st.scroll * 0.014, 1);
     const zWorld = (-7.6 + zProgress * 8.2) * perspective;
     const tAngle = (card.slot / perRing) * Math.PI * 2 + card.row * 0.28 + st.rotation * 0.7;
@@ -269,9 +297,8 @@ function computeSingleModePos(
     return { x, y, z, depth, reach: tRad, scale: 1.04, extraOpacity };
   }
 
-  // WAVE: 222-card wide 3D kinetic ribbon amphitheater
   const rows = 4;
-  const cols = Math.ceil(totalCards / rows); // 56
+  const cols = Math.ceil(totalCards / rows);
   const row = card.index % rows;
   const col = Math.floor(card.index / rows);
   const u = wrapMod(col / cols + st.scroll * 0.008 + st.rotation * 0.015, 1);
@@ -288,7 +315,11 @@ function computeSingleModePos(
   const xFadeEnd = layout.viewportW * 0.7;
   const edgeWrap = Math.min(u, 1 - u);
   const screenFade =
-    xAbs >= xFadeEnd ? 0 : xAbs <= xFadeStart ? 1 : 1 - (xAbs - xFadeStart) / (xFadeEnd - xFadeStart);
+    xAbs >= xFadeEnd
+      ? 0
+      : xAbs <= xFadeStart
+        ? 1
+        : 1 - (xAbs - xFadeStart) / (xFadeEnd - xFadeStart);
   const extraOpacity = screenFade * clamp(edgeWrap / 0.03, 0, 1);
   return { x, y, z, depth, reach, scale: 1.0, extraOpacity };
 }
@@ -300,19 +331,45 @@ function isEditableElement(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
+function QrBrandMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="3.25" y="3.25" width="1.5" height="1.5" rx="0.4" fill="currentColor" />
+      <rect x="9.5" y="1.5" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="11.25" y="3.25" width="1.5" height="1.5" rx="0.4" fill="currentColor" />
+      <rect x="1.5" y="9.5" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="3.25" y="11.25" width="1.5" height="1.5" rx="0.4" fill="currentColor" />
+      <rect x="9.5" y="9.5" width="2" height="2" rx="0.5" fill="currentColor" />
+      <rect x="12.5" y="9.5" width="2" height="2" rx="0.5" fill="currentColor" />
+      <rect x="9.5" y="12.5" width="2" height="2" rx="0.5" fill="currentColor" />
+      <rect x="12.5" y="12.5" width="2" height="2" rx="0.5" fill="#3B5BFF" />
+    </svg>
+  );
+}
+
 export function GalleryHome() {
   const router = useRouter();
   const [mode, setMode] = useState<GalleryMode>("spiral");
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseQuery, setBrowseQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [closingViewer, setClosingViewer] = useState(false);
   const [viewport, setViewport] = useState({ width: 1440, height: 900 });
   const [cursorVisible, setCursorVisible] = useState(false);
+  const [indicatorStyle, setIndicatorStyle] = useState<{ left: number; width: number }>({
+    left: 4,
+    width: 72,
+  });
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const browseRef = useRef<HTMLDivElement | null>(null);
+  const browseInputRef = useRef<HTMLInputElement | null>(null);
+  const modeDockRef = useRef<HTMLDivElement | null>(null);
+  const modeBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const layerRefs = useRef<(HTMLDivElement | null)[]>([]);
   const cameraRefs = useRef<(HTMLDivElement | null)[]>([]);
   const cardRefs = useRef<{ back: (HTMLDivElement | null)[]; front: (HTMLDivElement | null)[] }>({
@@ -329,10 +386,24 @@ export function GalleryHome() {
   const browseOpenRef = useRef<boolean>(false);
   const resumeRafRef = useRef<(() => void) | null>(null);
   const preloadedFullRef = useRef<Set<number>>(new Set());
+  const preloadedRawRef = useRef<Set<number>>(new Set());
+
+  const updateIndicator = useCallback(() => {
+    const idx = MODES.findIndex((m) => m.id === mode);
+    const btn = modeBtnRefs.current[idx];
+    if (btn) {
+      setIndicatorStyle({ left: btn.offsetLeft, width: btn.offsetWidth });
+    }
+  }, [mode]);
 
   useEffect(() => {
     targetModeIdxRef.current = MODES.findIndex((m) => m.id === mode);
-  }, [mode]);
+    updateIndicator();
+  }, [mode, updateIndicator]);
+
+  useEffect(() => {
+    updateIndicator();
+  }, [viewport.width, updateIndicator]);
 
   useEffect(() => {
     activeIndexRef.current = activeIndex;
@@ -361,6 +432,8 @@ export function GalleryHome() {
     hoveredCard: null,
     touchY: null,
     touchX: null,
+    touchVelY: 0,
+    touchLastTime: 0,
   });
 
   useEffect(() => {
@@ -446,6 +519,16 @@ export function GalleryHome() {
     img.src = art.imageSrc;
   }, []);
 
+  const preloadRawArtwork = useCallback((sourceIdx: number) => {
+    if (preloadedRawRef.current.has(sourceIdx)) return;
+    const art = ARTWORKS[sourceIdx];
+    if (!art) return;
+    preloadedRawRef.current.add(sourceIdx);
+    const img = new Image();
+    img.decoding = "async";
+    img.src = art.rawImageSrc;
+  }, []);
+
   const computeBlendedPos = useCallback(
     (card: GalleryCard): ModePoint => {
       const weights = modeWeightsRef.current;
@@ -503,12 +586,18 @@ export function GalleryHome() {
     setActiveIndex(bestCard.sourceIndex);
   }, [layout, computeBlendedPos]);
 
+  const openRandomArtwork = useCallback(() => {
+    const randIdx = Math.floor(Math.random() * ARTWORKS.length);
+    preloadFullArtwork(randIdx);
+    setActiveIndex(randIdx);
+  }, [preloadFullArtwork]);
+
   const closeViewer = useCallback(() => {
     setClosingViewer(true);
     window.setTimeout(() => {
       setActiveIndex(null);
       setClosingViewer(false);
-    }, 180);
+    }, 140);
   }, []);
 
   const stepViewer = useCallback((delta: number) => {
@@ -518,26 +607,24 @@ export function GalleryHome() {
     });
   }, []);
 
-  // Preload neighbor Lightbox full 640px cards
   useEffect(() => {
     if (activeIndex === null) return;
     viewerRef.current?.focus({ preventScroll: true });
+    preloadRawArtwork(activeIndex);
     [-1, 1, 2].forEach((off) => {
       preloadFullArtwork((activeIndex + off + ARTWORKS.length) % ARTWORKS.length);
     });
-  }, [activeIndex, preloadFullArtwork]);
+  }, [activeIndex, preloadFullArtwork, preloadRawArtwork]);
 
   useEffect(() => {
     if (browseOpen) {
-      browseRef.current?.focus({ preventScroll: true });
+      browseInputRef.current?.focus({ preventScroll: true });
     }
   }, [browseOpen]);
 
-  // Global keyboard handler
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isEditableElement(e.target)) return;
 
       if (activeIndex !== null) {
         if (e.key === "Escape") {
@@ -570,8 +657,18 @@ export function GalleryHome() {
         return;
       }
 
-      if (e.key === "Escape" && aboutOpen) {
+      if (isEditableElement(e.target)) return;
+
+      if (e.key === "Escape" && (aboutOpen || shortcutsOpen)) {
         e.preventDefault();
+        setAboutOpen(false);
+        setShortcutsOpen(false);
+        return;
+      }
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
         setAboutOpen(false);
         return;
       }
@@ -627,7 +724,16 @@ export function GalleryHome() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [activeIndex, browseOpen, aboutOpen, closeViewer, stepViewer, router, openMostCenteredCard]);
+  }, [
+    activeIndex,
+    browseOpen,
+    aboutOpen,
+    shortcutsOpen,
+    closeViewer,
+    stepViewer,
+    router,
+    openMostCenteredCard,
+  ]);
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
@@ -639,7 +745,7 @@ export function GalleryHome() {
     return () => window.removeEventListener("pointermove", onPointerMove);
   }, []);
 
-  // Main 60fps zero-GC 222-card 3D animation + frustum visibility culling loop
+  // Main 60-144fps zero-GC 222-card 3D animation + frustum visibility culling loop
   useEffect(() => {
     const reduced =
       typeof window !== "undefined" &&
@@ -648,7 +754,8 @@ export function GalleryHome() {
 
     animStateRef.current.rotation = layout.initialRotation;
     if (!reduced) {
-      animStateRef.current.scroll = -10;
+      // Crisp ~500ms kinetic entrance settle
+      animStateRef.current.scroll = -4.2;
       animStateRef.current.scrollTarget = 0;
       animStateRef.current.spinBoost = 1.4;
     }
@@ -686,51 +793,51 @@ export function GalleryHome() {
         const zoomIn = keys.has("+") || keys.has("=");
         const zoomOut = keys.has("-") || keys.has("_");
 
-        const fastBoost = keys.has("PageUp") || keys.has("PageDown") ? 1.85 : 1;
+        const fastBoost = keys.has("PageUp") || keys.has("PageDown") ? 2.1 : 1;
         const isOrbitDominant = modeWeightsRef.current[1] > 0.5;
 
         if (down) {
           if (isOrbitDominant) {
             st.orbitZoomTarget = clamp(
-              st.orbitZoomTarget + 0.9 * dt * fastBoost,
+              st.orbitZoomTarget + 1.25 * dt * fastBoost,
               ORBIT_ZOOM_MIN,
               ORBIT_ZOOM_MAX
             );
           } else {
-            st.scrollTarget -= 5.8 * dt * fastBoost;
+            st.scrollTarget -= 9.5 * dt * fastBoost;
           }
-          st.spinBoost = clamp(st.spinBoost + 1.8 * dt, -2.4, 2.4);
+          st.spinBoost = clamp(st.spinBoost + 2.6 * dt, -3.5, 3.5);
         }
         if (up) {
           if (isOrbitDominant) {
             st.orbitZoomTarget = clamp(
-              st.orbitZoomTarget - 0.9 * dt * fastBoost,
+              st.orbitZoomTarget - 1.25 * dt * fastBoost,
               ORBIT_ZOOM_MIN,
               ORBIT_ZOOM_MAX
             );
           } else {
-            st.scrollTarget += 5.8 * dt * fastBoost;
+            st.scrollTarget += 9.5 * dt * fastBoost;
           }
-          st.spinBoost = clamp(st.spinBoost - 1.8 * dt, -2.4, 2.4);
+          st.spinBoost = clamp(st.spinBoost - 2.6 * dt, -3.5, 3.5);
         }
         if (right) {
-          st.rotation += 1.45 * dt;
-          st.spinBoost = clamp(st.spinBoost + 2.2 * dt, -2.6, 2.6);
+          st.rotation += 2.1 * dt;
+          st.spinBoost = clamp(st.spinBoost + 3.0 * dt, -3.5, 3.5);
         }
         if (left) {
-          st.rotation -= 1.45 * dt;
-          st.spinBoost = clamp(st.spinBoost - 2.2 * dt, -2.6, 2.6);
+          st.rotation -= 2.1 * dt;
+          st.spinBoost = clamp(st.spinBoost - 3.0 * dt, -3.5, 3.5);
         }
         if (zoomIn) {
           if (isOrbitDominant) {
             st.orbitZoomTarget = clamp(
-              st.orbitZoomTarget + 0.85 * dt,
+              st.orbitZoomTarget + 1.2 * dt,
               ORBIT_ZOOM_MIN,
               ORBIT_ZOOM_MAX
             );
           } else {
             st.zoomOffsetTarget = clamp(
-              st.zoomOffsetTarget + 0.65 * dt,
+              st.zoomOffsetTarget + 0.9 * dt,
               GENERIC_ZOOM_MIN,
               GENERIC_ZOOM_MAX
             );
@@ -739,13 +846,13 @@ export function GalleryHome() {
         if (zoomOut) {
           if (isOrbitDominant) {
             st.orbitZoomTarget = clamp(
-              st.orbitZoomTarget - 0.85 * dt,
+              st.orbitZoomTarget - 1.2 * dt,
               ORBIT_ZOOM_MIN,
               ORBIT_ZOOM_MAX
             );
           } else {
             st.zoomOffsetTarget = clamp(
-              st.zoomOffsetTarget - 0.65 * dt,
+              st.zoomOffsetTarget - 0.9 * dt,
               GENERIC_ZOOM_MIN,
               GENERIC_ZOOM_MAX
             );
@@ -753,9 +860,10 @@ export function GalleryHome() {
         }
       }
 
-      const scrollEase = 1 - Math.exp(-10 * dt);
+      // Snappy frame-rate-independent damping
+      const scrollEase = 1 - Math.exp(-18 * dt);
       const dScroll = (st.scrollTarget - st.scroll) * scrollEase;
-      const parallaxEase = 1 - Math.exp(-4 * dt);
+      const parallaxEase = 1 - Math.exp(-8 * dt);
 
       st.parallaxX += (st.pointerX * PARALLAX_STRENGTH - st.parallaxX) * parallaxEase;
       st.parallaxY += (st.pointerY * PARALLAX_STRENGTH - st.parallaxY) * parallaxEase;
@@ -769,21 +877,22 @@ export function GalleryHome() {
       }
 
       const targetSpeed = st.hoveredCard ? HOVER_SLOWDOWN : 1;
-      st.speedFactor += (targetSpeed - st.speedFactor) * (1 - Math.exp(-2.5 * dt));
+      st.speedFactor += (targetSpeed - st.speedFactor) * (1 - Math.exp(-7 * dt));
       st.rotation += (baseRotSpeed + st.spinBoost) * st.speedFactor * dt;
       st.scroll += dScroll;
-      st.orbitZoom += (st.orbitZoomTarget - st.orbitZoom) * (1 - Math.exp(-5 * dt));
-      st.zoomOffset += (st.zoomOffsetTarget - st.zoomOffset) * (1 - Math.exp(-5 * dt));
-      st.spinBoost *= Math.pow(0.92, dt * 60);
+      st.orbitZoom += (st.orbitZoomTarget - st.orbitZoom) * (1 - Math.exp(-12 * dt));
+      st.zoomOffset += (st.zoomOffsetTarget - st.zoomOffset) * (1 - Math.exp(-12 * dt));
+      st.spinBoost *= Math.exp(-5.8 * dt);
 
+      // Fast ~360ms fluid morphing between all 5 3D modes
       const targetIdx = targetModeIdxRef.current;
       const weights = modeWeightsRef.current;
-      const blendRate = 1 - Math.exp(-3.8 * dt);
+      const blendRate = 1 - Math.exp(-11 * dt);
       let weightSum = 0;
       for (let i = 0; i < 5; i++) {
         const target = i === targetIdx ? 1 : 0;
         weights[i] += (target - weights[i]) * blendRate;
-        if (Math.abs(target - weights[i]) < 0.0008) weights[i] = target;
+        if (Math.abs(target - weights[i]) < 0.001) weights[i] = target;
         weightSum += weights[i];
       }
       if (weightSum > 0) {
@@ -818,7 +927,6 @@ export function GalleryHome() {
         const backEl = backEls[idx];
         const frontEl = frontEls[idx];
 
-        // Frustum culling: skip GPU transform/fog writes when card is outside visible frustum
         if (opacity === 0) {
           if (prevVisBack[idx] !== 0) {
             prevVisBack[idx] = 0;
@@ -907,14 +1015,14 @@ export function GalleryHome() {
       const isOrbitDominant = targetModeIdxRef.current === 1;
       if (isOrbitDominant) {
         st.orbitZoomTarget = clamp(
-          st.orbitZoomTarget + (deltaY + deltaX) * 0.0011,
+          st.orbitZoomTarget + (deltaY + deltaX) * 0.0016,
           ORBIT_ZOOM_MIN,
           ORBIT_ZOOM_MAX
         );
       } else {
-        st.scrollTarget -= (deltaY + deltaX) * 0.0048;
+        st.scrollTarget -= (deltaY + deltaX) * 0.0076;
       }
-      st.spinBoost = clamp(st.spinBoost + (deltaY + deltaX) * 0.0036, -2.4, 2.4);
+      st.spinBoost = clamp(st.spinBoost + (deltaY + deltaX) * 0.0048, -3.5, 3.5);
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -925,8 +1033,11 @@ export function GalleryHome() {
 
     const onTouchStart = (e: TouchEvent) => {
       if (activeIndex !== null || browseOpen) return;
-      animStateRef.current.touchY = e.touches[0]?.clientY ?? null;
-      animStateRef.current.touchX = e.touches[0]?.clientX ?? null;
+      const t = e.touches[0];
+      animStateRef.current.touchY = t?.clientY ?? null;
+      animStateRef.current.touchX = t?.clientX ?? null;
+      animStateRef.current.touchVelY = 0;
+      animStateRef.current.touchLastTime = performance.now();
     };
 
     const onTouchMove = (e: TouchEvent) => {
@@ -934,8 +1045,13 @@ export function GalleryHome() {
       const t = e.touches[0];
       if (t && animStateRef.current.touchY !== null && animStateRef.current.touchX !== null) {
         if (e.cancelable) e.preventDefault();
-        const dy = (animStateRef.current.touchY - t.clientY) * 2.2;
-        const dx = (animStateRef.current.touchX - t.clientX) * 1.4;
+        const now = performance.now();
+        const dtMs = Math.max(4, now - animStateRef.current.touchLastTime);
+        const rawDy = animStateRef.current.touchY - t.clientY;
+        const dy = rawDy * 2.8;
+        const dx = (animStateRef.current.touchX - t.clientX) * 1.7;
+        animStateRef.current.touchVelY = (rawDy / dtMs) * 16;
+        animStateRef.current.touchLastTime = now;
         applyDelta(dy, dx);
         animStateRef.current.touchY = t.clientY;
         animStateRef.current.touchX = t.clientX;
@@ -943,8 +1059,13 @@ export function GalleryHome() {
     };
 
     const onTouchEnd = () => {
-      animStateRef.current.touchY = null;
-      animStateRef.current.touchX = null;
+      const st = animStateRef.current;
+      if (Math.abs(st.touchVelY) > 2 && activeIndex === null && !browseOpen) {
+        applyDelta(st.touchVelY * 8.0, 0);
+      }
+      st.touchY = null;
+      st.touchX = null;
+      st.touchVelY = 0;
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -969,21 +1090,43 @@ export function GalleryHome() {
     };
   }, [activeIndex, browseOpen]);
 
+  const filteredArtworks = useMemo(() => {
+    const q = browseQuery.trim().toLowerCase();
+    if (!q) return ARTWORKS.map((item, idx) => ({ item, idx }));
+    return ARTWORKS.map((item, idx) => ({ item, idx })).filter(
+      ({ item }) => item.title.toLowerCase().includes(q) || String(item.id) === q
+    );
+  }, [browseQuery]);
+
   const activeArtwork: ArtworkItem | null = activeIndex !== null ? ARTWORKS[activeIndex] : null;
   const isMobile = viewport.width <= 809.98;
   const cardPx = layout.cardSize * layout.unit;
 
   const modeSwitcher = (
-    <div className="mode-switcher" role="group" aria-label="Gallery 3D formation">
-      {MODES.map((m) => (
+    <div ref={modeDockRef} className="mode-switcher" role="group" aria-label="Gallery 3D formation">
+      <span
+        className="mode-switcher-indicator"
+        aria-hidden="true"
+        style={{
+          transform: `translate3d(${indicatorStyle.left}px, 0, 0)`,
+          width: `${indicatorStyle.width}px`,
+        }}
+      />
+      {MODES.map((m, idx) => (
         <button
           key={m.id}
+          ref={(el) => {
+            modeBtnRefs.current[idx] = el;
+          }}
           type="button"
           className="mode-switcher-btn"
           aria-pressed={mode === m.id}
           onClick={() => setMode(m.id)}
         >
-          {m.label}
+          <span>{m.label}</span>
+          <span className="mode-keycap" aria-hidden="true">
+            {m.keycap}
+          </span>
         </button>
       ))}
     </div>
@@ -1032,7 +1175,7 @@ export function GalleryHome() {
           >
             {layout.cards.map((card, cIdx) => {
               const artwork = ARTWORKS[card.sourceIndex];
-              const isHeroClose = Math.abs(card.spiralBaseY) <= layout.cfg.rowSpacing * 2.5;
+              const isHeroClose = Math.abs(card.spiralBaseY) <= layout.cfg.rowSpacing * 0.72;
               return (
                 <div
                   key={`${layer}-card-${cIdx}`}
@@ -1095,7 +1238,7 @@ export function GalleryHome() {
                         position: "absolute",
                         inset: 0,
                         transformStyle: "preserve-3d",
-                        "--float-amp": `${(size * 0.024).toFixed(2)}px`,
+                        "--float-amp": `${(size * 0.022).toFixed(2)}px`,
                         "--float-tilt": `${card.floatTilt.toFixed(2)}deg`,
                         animation: `qrGalleryFloat ${card.floatDuration.toFixed(2)}s ease-in-out ${(-card.floatDelay).toFixed(2)}s infinite`,
                       } as React.CSSProperties
@@ -1107,10 +1250,11 @@ export function GalleryHome() {
                         inset: 0,
                         borderRadius: `${CORNER_RADIUS * resMult}px`,
                         overflow: "hidden",
-                        background: "#fff",
-                        boxShadow: `0 ${6 * resMult}px ${22 * resMult}px rgba(17, 17, 17, 0.16)`,
+                        background: "#ffffff",
+                        border: `${resMult}px solid rgba(15, 23, 42, 0.07)`,
+                        boxShadow: `0 ${6 * resMult}px ${22 * resMult}px rgba(15, 23, 42, 0.12)`,
                         transform: "scale(var(--hover, 1))",
-                        transition: "transform 0.9s var(--ease)",
+                        transition: "transform 0.24s var(--ease)",
                       }}
                     >
                       <img
@@ -1133,9 +1277,9 @@ export function GalleryHome() {
                         style={{
                           position: "absolute",
                           inset: 0,
-                          background: "var(--lilac)",
+                          background: "var(--fog-color)",
                           opacity: "var(--fog, 0)",
-                          transition: "opacity 0.9s linear",
+                          transition: "opacity 0.45s linear",
                           pointerEvents: "none",
                         }}
                       />
@@ -1155,30 +1299,57 @@ export function GalleryHome() {
       <Backdrop />
 
       <header className="top-bar">
-        <Link href="/" className="mono" style={{ textTransform: "uppercase", fontWeight: 600 }}>
-          <span className="link-text">QR CODES</span>
+        <Link href="/" className="brand-pill" aria-label="QR Code home">
+          <QrBrandMark />
+          <span>QR Code</span>
         </Link>
 
-        {!isMobile && modeSwitcher}
+        <div className="top-nav-cluster">
+          <button
+            type="button"
+            className="glass-pill-btn mono top-hide-mobile"
+            onClick={() => {
+              setAboutOpen((v) => !v);
+              setShortcutsOpen(false);
+            }}
+            aria-expanded={aboutOpen}
+          >
+            <span>ABOUT</span>
+          </button>
 
-        <Link
-          href="/studio"
-          className="mono"
-          style={{
-            background: "var(--ink)",
-            color: "var(--bone)",
-            borderRadius: "999px",
-            height: "36px",
-            padding: "0 18px",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontWeight: 600,
-            transition: "background-color 0.2s",
-          }}
-        >
-          Make your own
-        </Link>
+          <button
+            type="button"
+            className="glass-pill-btn mono"
+            onClick={() => {
+              setBrowseOpen(true);
+              setAboutOpen(false);
+              setShortcutsOpen(false);
+            }}
+            aria-expanded={browseOpen}
+          >
+            <Grid3x3 size={14} strokeWidth={1.65} />
+            <span>ALL {TOTAL_ARTWORKS}</span>
+          </button>
+
+          <Link
+            href="/studio"
+            className="cta-pill"
+            style={{
+              height: "36px",
+              padding: "0 16px",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "6px",
+              fontSize: "13px",
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.65} />
+            <span>Make your own</span>
+          </Link>
+        </div>
       </header>
 
       <main className="gallery">
@@ -1196,11 +1367,13 @@ export function GalleryHome() {
             zIndex: 1,
             touchAction: "none",
             userSelect: "none",
-            animation: "qrGalleryIntro 1.4s var(--ease) both",
+            animation: "qrGalleryIntro 0.48s var(--ease) both",
           }}
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               stageRef.current?.focus({ preventScroll: true });
+              setAboutOpen(false);
+              setShortcutsOpen(false);
             }
           }}
           onPointerLeave={() => {
@@ -1225,125 +1398,162 @@ export function GalleryHome() {
               textAlign: "center",
             }}
           >
-            <h1
-              className="title"
-              style={{
-                color: "var(--ink)",
-                maxWidth: "820px",
-              }}
-            >
-              Turn your QR code into art.
-            </h1>
+            <div className="hero-title-backdrop">
+              <h1
+                className="title"
+                style={{
+                  color: "var(--ink)",
+                  maxWidth: "820px",
+                }}
+              >
+                Turn your QR code into art.
+              </h1>
+            </div>
           </div>
 
           {renderLayer("front")}
         </div>
       </main>
 
-      <footer className="bottom-bar">
-        <div className="browse-slot">
-          <button
-            type="button"
-            className="browse-trigger mono"
-            onClick={() => setBrowseOpen(true)}
-            aria-expanded={browseOpen}
-          >
-            ALL {TOTAL_ARTWORKS}
-          </button>
-        </div>
+      <footer className="bottom-dock-wrap">
+        <div className="bottom-dock-row">
+          {isMobile && (
+            <button
+              type="button"
+              className="glass-pill-btn mono"
+              onClick={() => {
+                setAboutOpen((v) => !v);
+                setShortcutsOpen(false);
+              }}
+              aria-expanded={aboutOpen}
+              style={{ padding: "0 12px" }}
+            >
+              <span>ABOUT</span>
+            </button>
+          )}
 
-        <div className="scroll-hint">
-          {isMobile ? (
-            modeSwitcher
-          ) : (
-            <p className="mono" style={{ color: "var(--ink)", textTransform: "uppercase" }}>
-              Scroll or use arrow keys to explore QR codes
-            </p>
+          {modeSwitcher}
+
+          {!isMobile && (
+            <button
+              type="button"
+              className="glass-pill-btn shortcut-trigger"
+              onClick={() => {
+                setShortcutsOpen((v) => !v);
+                setAboutOpen(false);
+              }}
+              aria-expanded={shortcutsOpen}
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+            >
+              <HelpCircle size={15} strokeWidth={1.65} />
+            </button>
           )}
         </div>
 
-        <div className="about-slot">
-          <div className="about">
-            {aboutOpen && (
-              <div
-                className="about-panel"
-                role="dialog"
-                aria-label="About QR Codes"
-                style={{
-                  background: "#141416",
-                  color: "var(--bone)",
-                  borderRadius: "var(--r-md)",
-                  padding: "16px",
-                  boxShadow: "0 18px 48px rgba(17, 17, 17, 0.25)",
-                  animation: "viewerRise 0.35s var(--ease) both",
-                }}
-              >
-                <div
-                  className="mono"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    marginBottom: "12px",
-                    color: "#a7a4b0",
-                  }}
-                >
-                  <span>About QR Codes</span>
-                  <button
-                    type="button"
-                    onClick={() => setAboutOpen(false)}
-                    style={{ color: "var(--bone)" }}
-                  >
-                    Close ×
-                  </button>
-                </div>
-                <p style={{ fontSize: "14px", lineHeight: 1.5, marginBottom: "10px" }}>
-                  Bring QR codes to life: move beyond plain black-and-white squares.
-                </p>
-                <p style={{ fontSize: "14px", lineHeight: 1.5, color: "#d5d1dc" }}>
-                  Every QR code here is scannable and blends artwork directly into the code. Click
-                  any design to preview or customize it in QR Studio.
-                </p>
-              </div>
-            )}
-            <div
-              style={{
-                display: "flex",
-                width: isMobile ? "100%" : "auto",
-                alignItems: "center",
-                justifyContent: isMobile ? "space-between" : "flex-end",
-              }}
-            >
-              {isMobile && (
-                <button
-                  type="button"
-                  className="browse-trigger mono"
-                  onClick={() => setBrowseOpen(true)}
-                  aria-expanded={browseOpen}
-                >
-                  ALL {TOTAL_ARTWORKS}
-                </button>
-              )}
-              <button
-                type="button"
-                className="mono"
-                onClick={() => setAboutOpen((v) => !v)}
-                aria-expanded={aboutOpen}
-                style={{ textTransform: "uppercase", zIndex: 2 }}
-              >
-                <span className="link-text">ABOUT</span>
-              </button>
-            </div>
-          </div>
+        <div className="bottom-hint-row">
+          <p className="mono" style={{ color: "var(--muted)" }}>
+            Scroll or Arrow Keys · 1–5 Modes
+          </p>
         </div>
       </footer>
+
+      {aboutOpen && (
+        <div
+          className="floating-popover glass-panel"
+          role="dialog"
+          aria-label="About QR Code"
+          style={
+            isMobile
+              ? { bottom: "68px", left: "16px" }
+              : { top: "64px", right: "var(--gutter)" }
+          }
+        >
+          <div
+            className="mono"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: "8px",
+              color: "var(--muted)",
+            }}
+          >
+            <span>About QR Code</span>
+            <button
+              type="button"
+              onClick={() => setAboutOpen(false)}
+              aria-label="Close about panel"
+              style={{
+                color: "var(--ink)",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+              }}
+            >
+              <span>Close</span>
+              <X size={14} strokeWidth={1.65} />
+            </button>
+          </div>
+          <p style={{ fontSize: "14px", lineHeight: 1.5, marginBottom: "8px", fontWeight: 500 }}>
+            Bring QR codes to life beyond plain black-and-white squares.
+          </p>
+          <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--muted)" }}>
+            Every QR code here is scannable and blends artwork directly into the code. Select any
+            design to preview it or customize your own in QR Studio.
+          </p>
+        </div>
+      )}
+
+      {shortcutsOpen && (
+        <div
+          className="floating-popover glass-panel"
+          role="dialog"
+          aria-label="Keyboard shortcuts"
+          style={{ bottom: "84px", left: "50%", transform: "translateX(-50%)" }}
+        >
+          <div
+            className="mono"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: "8px",
+              color: "var(--muted)",
+            }}
+          >
+            <span>Keyboard shortcuts</span>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(false)}
+              aria-label="Close shortcuts"
+              style={{
+                color: "var(--ink)",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+              }}
+            >
+              <X size={14} strokeWidth={1.65} />
+            </button>
+          </div>
+          <div>
+            {SHORTCUTS.map((row) => (
+              <div key={row.keys} className="shortcut-row">
+                <span style={{ color: "var(--muted)" }}>{row.action}</span>
+                <kbd className="keycap-badge">{row.keys}</kbd>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div
         ref={cursorRef}
         className={`view-cursor ${cursorVisible && activeIndex === null && !browseOpen ? "on" : ""}`}
         aria-hidden="true"
       >
-        <span className="mono">VIEW</span>
+        <span className="mono">View</span>
       </div>
 
       {browseOpen && (
@@ -1356,58 +1566,139 @@ export function GalleryHome() {
           aria-label={`All ${TOTAL_ARTWORKS} QR codes`}
         >
           <div className="browse-header">
-            <p className="mono" style={{ fontWeight: 600, color: "var(--ink)" }}>
-              ALL {TOTAL_ARTWORKS} QR CODES
-            </p>
-            <button
-              type="button"
-              className="mono"
-              onClick={() => setBrowseOpen(false)}
-              style={{ fontWeight: 600, color: "var(--ink)" }}
-            >
-              <span className="link-text">CLOSE ×</span>
-            </button>
-          </div>
-          <div className="browse-scroll">
-            <div className="browse-grid">
-              {ARTWORKS.map((item, idx) => (
-                <div
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  className="browse-card"
-                  onPointerEnter={() => preloadFullArtwork(idx)}
-                  onClick={() => setActiveIndex(idx)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setActiveIndex(idx);
-                    }
-                  }}
-                >
-                  <span className="browse-card-thumb">
-                    <img
-                      src={item.thumbSrc}
-                      alt={`QR code: ${item.title}`}
-                      loading={idx < 24 ? "eager" : "lazy"}
-                      decoding="async"
-                    />
-                  </span>
-                  <div className="browse-card-meta">
-                    <span className="browse-card-title" title={item.title}>
-                      {String(item.id).padStart(2, "0")} · {item.title}
-                    </span>
-                    <Link
-                      href={`/studio?artwork=${item.id}`}
-                      className="browse-card-edit"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      Edit
-                    </Link>
-                  </div>
-                </div>
-              ))}
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <span className="mono" style={{ fontWeight: 600, color: "var(--ink)" }}>
+                ALL {TOTAL_ARTWORKS}
+              </span>
+              <span
+                className="mono"
+                style={{
+                  fontSize: "11px",
+                  padding: "3px 8px",
+                  borderRadius: "999px",
+                  background: "var(--control-bg)",
+                  color: "var(--muted)",
+                }}
+              >
+                {filteredArtworks.length} / {TOTAL_ARTWORKS}
+              </span>
             </div>
+
+            <div className="browse-search-wrap">
+              <Search
+                size={14}
+                strokeWidth={1.65}
+                style={{ color: "var(--subtle)", flexShrink: 0 }}
+              />
+              <input
+                ref={browseInputRef}
+                type="search"
+                className="browse-search-input"
+                value={browseQuery}
+                onChange={(e) => setBrowseQuery(e.target.value)}
+                placeholder="Search by title or number"
+                aria-label="Search artworks"
+              />
+              {browseQuery && (
+                <button
+                  type="button"
+                  onClick={() => setBrowseQuery("")}
+                  aria-label="Clear search"
+                  style={{ color: "var(--muted)", display: "inline-flex" }}
+                >
+                  <X size={14} strokeWidth={1.65} />
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <button
+                type="button"
+                className="glass-pill-btn mono"
+                onClick={openRandomArtwork}
+                title="Jump to a random QR code"
+              >
+                <Shuffle size={14} strokeWidth={1.65} />
+                <span>Surprise Me</span>
+              </button>
+
+              <button
+                type="button"
+                className="glass-pill-btn mono"
+                onClick={() => setBrowseOpen(false)}
+                style={{ fontWeight: 600 }}
+              >
+                <span>Close</span>
+                <X size={14} strokeWidth={1.65} />
+              </button>
+            </div>
+          </div>
+
+          <div className="browse-scroll">
+            {filteredArtworks.length === 0 ? (
+              <div
+                style={{
+                  maxWidth: "400px",
+                  margin: "72px auto",
+                  textAlign: "center",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: "12px",
+                }}
+              >
+                <p style={{ fontSize: "16px", fontWeight: 500, color: "var(--ink)" }}>
+                  No artworks match &ldquo;{browseQuery}&rdquo;
+                </p>
+                <button
+                  type="button"
+                  className="glass-pill-btn"
+                  onClick={() => setBrowseQuery("")}
+                >
+                  Show all {TOTAL_ARTWORKS}
+                </button>
+              </div>
+            ) : (
+              <div className="browse-grid">
+                {filteredArtworks.map(({ item, idx }) => (
+                  <div
+                    key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    className="browse-card"
+                    onPointerEnter={() => preloadFullArtwork(idx)}
+                    onClick={() => setActiveIndex(idx)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setActiveIndex(idx);
+                      }
+                    }}
+                  >
+                    <span className="browse-card-thumb">
+                      <img
+                        src={item.thumbSrc}
+                        alt={`QR code: ${item.title}`}
+                        loading={idx < 24 ? "eager" : "lazy"}
+                        decoding="async"
+                      />
+                    </span>
+                    <div className="browse-card-meta">
+                      <span className="browse-card-title" title={item.title}>
+                        {String(item.id).padStart(2, "0")} · {item.title}
+                      </span>
+                      <Link
+                        href={`/studio?artwork=${item.id}`}
+                        className="browse-card-edit"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        Edit
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1424,20 +1715,20 @@ export function GalleryHome() {
             if (e.target === e.currentTarget) closeViewer();
           }}
         >
-          <p className="viewer-count mono">
-            {String(activeArtwork.id).padStart(2, "0")} / {String(TOTAL_ARTWORKS).padStart(2, "0")}
-          </p>
+          <div className="viewer-topbar">
+            <span className="glass-pill-btn mono" style={{ pointerEvents: "none" }}>
+              {String(activeArtwork.id).padStart(2, "0")} / {String(TOTAL_ARTWORKS).padStart(2, "0")}
+            </span>
 
-          <button type="button" className="viewer-close mono" onClick={closeViewer}>
-            <span className="link-text">CLOSE ×</span>
-          </button>
+            <button type="button" className="glass-pill-btn mono" onClick={closeViewer}>
+              <span>Close</span>
+              <X size={14} strokeWidth={1.65} />
+            </button>
+          </div>
 
           <div className="viewer-body">
             <div className="viewer-image">
-              <img
-                src={activeArtwork.imageSrc}
-                alt={`QR code: ${activeArtwork.title}`}
-              />
+              <img src={activeArtwork.imageSrc} alt={`QR code: ${activeArtwork.title}`} />
             </div>
 
             <div className="viewer-meta">
@@ -1447,22 +1738,24 @@ export function GalleryHome() {
             <div className="viewer-actions">
               <button
                 type="button"
-                className="viewer-step mono"
+                className="glass-pill-btn mono"
                 onClick={() => stepViewer(-1)}
               >
-                <span className="link-text">← PREV</span>
+                <ArrowLeft size={14} strokeWidth={1.65} />
+                <span>Prev</span>
               </button>
 
-              <Link href={`/studio?artwork=${activeArtwork.id}`} className="viewer-cta mono">
+              <Link href={`/studio?artwork=${activeArtwork.id}`} className="cta-pill viewer-cta mono">
                 Edit this
               </Link>
 
               <button
                 type="button"
-                className="viewer-step mono"
+                className="glass-pill-btn mono"
                 onClick={() => stepViewer(1)}
               >
-                <span className="link-text">NEXT →</span>
+                <span>Next</span>
+                <ArrowRight size={14} strokeWidth={1.65} />
               </button>
             </div>
           </div>

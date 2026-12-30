@@ -1,0 +1,237 @@
+name: Android Release APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Sign, Verify & Release Qr APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Verify permanent release signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required permanent signing secret: $var. Refusing to build with a temporary keystore."
+              exit 1
+            fi
+          done
+          echo "All 4 permanent signing secrets verified."
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(grep -E '^VERSION_NAME=' qr-app/version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VERSION_CODE=$(grep -E '^VERSION_CODE=' qr-app/version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "::error::Invalid qr-app/version.properties"
+            exit 1
+          fi
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Qr-v$VERSION_NAME.apk" >> "$GITHUB_OUTPUT"
+          echo "Building Qr v$VERSION_NAME (versionCode=$VERSION_CODE)"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify website & app shared assets sync
+        run: node scripts/sync-app-assets.mjs --check
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK r27c & Build-Tools 35
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Cargo & cargo-ndk
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            qr-app/rust-qr-engine/target/
+          key: ${{ runner.os }}-rust-ndk-${{ hashFiles('qr-app/rust-qr-engine/Cargo.toml', 'qr-app/rust-qr-engine/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-ndk-
+
+      - name: Install cargo-ndk if not cached
+        run: |
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+          cargo ndk --version
+
+      - name: Run Rust engine unit tests
+        working-directory: qr-app/rust-qr-engine
+        run: cargo test
+
+      - name: Build native Rust JNI libraries (arm64-v8a & armeabi-v7a)
+        working-directory: qr-app/rust-qr-engine
+        run: |
+          set -euo pipefail
+          cargo ndk -t arm64-v8a -t armeabi-v7a -o ../app/src/main/jniLibs build --release
+          test -s ../app/src/main/jniLibs/arm64-v8a/libqr_native_engine.so
+          test -s ../app/src/main/jniLibs/armeabi-v7a/libqr_native_engine.so
+          ls -lh ../app/src/main/jniLibs/*/libqr_native_engine.so
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('qr-app/**/*.gradle*', 'qr-app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Decode and validate permanent release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          KS_PATH="${{ runner.temp }}/release-keystore.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+          keytool -list -keystore "$KS_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS"
+          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Make Gradle wrapper executable & run unit tests
+        working-directory: qr-app
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew testReleaseUnitTest --no-daemon
+
+      - name: Build signed Release APK
+        working-directory: qr-app
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK signature, native libraries & bundled assets
+        env:
+          EXPECTED_SHA256: "84:46:21:53:4C:48:ED:1E:00:82:F1:E8:A2:2B:62:CB:46:C1:87:35:24:59:8D:42:B8:FD:5C:D2:CE:D4:06:5D"
+        run: |
+          set -euo pipefail
+          APK_SRC=$(find qr-app/app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -n 1)
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "::error::Signed release APK not found!"
+            exit 1
+          fi
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")
+          echo "$VERIFY_OUT"
+
+          CERT_HEX=$(echo "$VERIFY_OUT" | grep -i "SHA-256 digest:" | head -n 1 | awk -F': ' '{print toupper($2)}' | tr -d '[:space:]')
+          EXPECTED_CLEAN=$(echo "$EXPECTED_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          if [ "$CERT_HEX" != "$EXPECTED_CLEAN" ]; then
+            echo "::error::Signing certificate SHA-256 mismatch! Got $CERT_HEX, expected $EXPECTED_CLEAN"
+            exit 1
+          fi
+
+          ZIP_LIST=$(unzip -l "$APK_SRC")
+          echo "$ZIP_LIST" | grep -q "lib/arm64-v8a/libqr_native_engine.so"
+          echo "$ZIP_LIST" | grep -q "lib/armeabi-v7a/libqr_native_engine.so"
+          ASSET_COUNT=$(echo "$ZIP_LIST" | grep -c "assets/visualcodes/.*\.webp$" || true)
+          echo "Verified bundled WebP assets in APK: $ASSET_COUNT"
+          if [ "$ASSET_COUNT" -lt 666 ]; then
+            echo "::error::Expected 666 WebP assets in APK, found $ASSET_COUNT"
+            exit 1
+          fi
+
+          mkdir -p release-artifacts
+          OUT_APK="release-artifacts/${{ steps.meta.outputs.apk_name }}"
+          cp "$APK_SRC" "$OUT_APK"
+          (cd release-artifacts && sha256sum "${{ steps.meta.outputs.apk_name }}" > SHA256SUMS.txt)
+          cat release-artifacts/SHA256SUMS.txt
+
+      - name: Prepare structured release notes
+        run: |
+          set -euo pipefail
+          node scripts/extract-release-notes.mjs --out release_body.md
+          APK_PATH="release-artifacts/${{ steps.meta.outputs.apk_name }}"
+          APK_BYTES=$(wc -c < "$APK_PATH")
+          APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES / (1024 * 1024)}")
+          APK_SHA=$(awk '{print $1}' release-artifacts/SHA256SUMS.txt)
+          {
+            echo ""
+            echo "### Release Artifact & Integrity"
+            echo "| Artifact | Size | SHA-256 |"
+            echo "| --- | --- | --- |"
+            echo "| \`${{ steps.meta.outputs.apk_name }}\` | ${APK_MB} MB | \`${APK_SHA}\` |"
+            echo ""
+            echo "- **Application ID:** \`com.ikylalok.Qr\`"
+            echo "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (Build \`${{ steps.meta.outputs.version_code }}\`)"
+            echo "- **Signing:** Permanent release certificate (seamless in-place updates)"
+          } >> release_body.md
+          cat release_body.md
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Qr ${{ steps.meta.outputs.tag }}"
+          body_path: release_body.md
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: |
+            release-artifacts/${{ steps.meta.outputs.apk_name }}
+            release-artifacts/SHA256SUMS.txt
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release-keystore.jks"

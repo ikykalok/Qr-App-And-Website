@@ -23,6 +23,7 @@ yarn-error.log*
 
 # IDE
 .idea/
+**/.idea/
 .vscode/
 *.swp
 *.swo
@@ -47,3 +48,33 @@ next-env.d.ts
 
 # Local temp files
 temp/
+
+# Android Keystore & Credentials (NEVER COMMIT)
+Qr-App-Keystore-Backup/
+*.jks
+**/*.jks
+*.keystore
+**/*.keystore
+*.p12
+**/*.p12
+*keystore-credentials*
+**/*keystore-credentials*
+keystore.properties
+local.properties
+qr-app/local.properties
+
+# Android & Rust Build Artifacts
+qr-app/.gradle/
+qr-app/build/
+qr-app/app/build/
+qr-app/rust-qr-engine/target/
+**/build/
+**/.gradle/
+**/target/
+**/*.apk
+**/*.aab
+**/*.iml
+qr-app/app/src/main/jniLibs/
+qr-app/.externalNativeBuild/
+qr-app/.cxx/
+qr-app/captures/
